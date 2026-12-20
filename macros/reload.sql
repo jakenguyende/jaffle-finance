@@ -32,9 +32,9 @@
         {%- endif -%}
     {%- endfor -%}
     {%- if not is_incremental() -%}
-        true
+        1 = 1
     {%- else -%}
-        true
+        1 = 1
         {%- if start is not none %}
         and {{ date_col }} between '{{ start }}' and '{{ var('reload_end', start) }}'
         {%- endif %}
