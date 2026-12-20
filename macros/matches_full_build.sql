@@ -1,7 +1,9 @@
 {# rows of the incremental build and of a fresh build from all files, compared both ways; load times differ by nature #}
-{% macro matches_full_build(model) -%}
+{# columns filled from a clock differ in every build: *_loaded_at is skipped, other names go in exclude #}
+{% macro matches_full_build(model, exclude=[]) -%}
+    {%- set skipped = exclude | map('lower') | list -%}
     {%- set columns = [] -%}
-    {%- for column in adapter.get_columns_in_relation(model) if not column.name.endswith('_loaded_at') -%}
+    {%- for column in adapter.get_columns_in_relation(model) if not column.name.endswith('_loaded_at') and column.name | lower not in skipped -%}
         {%- do columns.append(column.name) -%}
     {%- endfor -%}
     {%- set full = 'full_build.' ~ model.schema ~ '.' ~ model.identifier -%}
