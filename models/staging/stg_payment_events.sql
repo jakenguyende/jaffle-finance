@@ -9,7 +9,7 @@ with new_events as (
     select * exclude (reject_reason)
     from {{ ref('base_payment_events') }}
     where reject_reason is null
-      and {{ reload_where(['payment_id', 'lsn'], ids={'reload_payment_ids': 'payment_id', 'reload_order_ids': 'order_id'}) }}
+      and {{ reload_where(ids={'reload_payment_ids': 'payment_id', 'reload_order_ids': 'order_id'}) }}
     qualify row_number() over (partition by payment_id, lsn order by ingested_at, kafka_offset) = 1
 ),
 
@@ -76,4 +76,4 @@ final as (
     left join payment_facts as f using (payment_id)
 )
 
-select {{ reload_select(['payment_id', 'lsn'], keep=['ingested_at']) }} from final
+select * from final

@@ -1,6 +1,6 @@
 {{ config(
     materialized='incremental',
-    contract={'enforced': var('reload_columns', []) | length == 0},
+    contract={'enforced': true},
     incremental_strategy='merge',
     unique_key='payment_id',
     merge_update_condition='DBT_INTERNAL_SOURCE.lsn >= DBT_INTERNAL_DEST.lsn'
@@ -9,7 +9,7 @@
 with new_events as (
     select *
     from {{ ref('stg_payment_events') }}
-    where {{ reload_where('payment_id', ids={'reload_payment_ids': 'payment_id', 'reload_order_ids': 'order_id'}) }}
+    where {{ reload_where(ids={'reload_payment_ids': 'payment_id', 'reload_order_ids': 'order_id'}) }}
 ),
 
 latest as (
@@ -37,4 +37,4 @@ final as (
     from latest
 )
 
-select {{ reload_select('payment_id', keep=['lsn']) }} from final
+select * from final

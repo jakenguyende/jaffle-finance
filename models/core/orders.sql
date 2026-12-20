@@ -1,8 +1,8 @@
 -- the event with the highest lsn wins; the merge never lets an older event replace a newer one
--- the contract checks names and types on every normal run; a column reload is narrower on purpose, so it skips the check
+-- the contract checks names and types on every run
 {{ config(
     materialized='incremental',
-    contract={'enforced': var('reload_columns', []) | length == 0},
+    contract={'enforced': true},
     incremental_strategy='merge',
     unique_key='order_id',
     merge_update_condition='DBT_INTERNAL_SOURCE.lsn >= DBT_INTERNAL_DEST.lsn'
@@ -11,7 +11,7 @@
 with new_events as (
     select *
     from {{ ref('stg_order_events') }}
-    where {{ reload_where('order_id', ids={'reload_order_ids': 'order_id', 'reload_customer_ids': 'customer_id'}) }}
+    where {{ reload_where(ids={'reload_order_ids': 'order_id', 'reload_customer_ids': 'customer_id'}) }}
 ),
 
 -- inside one run, the merge needs one row per order: keep its newest event
@@ -37,4 +37,4 @@ final as (
     from latest
 )
 
-select {{ reload_select('order_id', keep=['lsn']) }} from final
+select * from final

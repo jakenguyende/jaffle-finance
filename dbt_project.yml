@@ -7,10 +7,8 @@ packages-install-path: "{{ env_var('DBT_PACKAGES_DIR', 'dbt_packages') }}"
 
 models:
   jaffle_finance:
-    # never drop columns on a schema change; a narrow column-mode reload must not drop the others
+    # a new column is added to the stored table, never dropped with its history
     +on_schema_change: append_new_columns
-    # a column reload updates only the listed columns; empty list = all columns
-    +merge_update_columns: "{{ var('reload_columns', []) }}"
     raw:
       +schema: raw
       +tags: [raw]

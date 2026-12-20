@@ -7,10 +7,10 @@
     {%- elif reload_active() -%}
         {#- in a reload the facts rebuild the orders whose events landed on the reload dates or match the reload ids -#}
         select order_id from {{ ref('stg_order_events') }}
-        where {{ reload_where('order_id', ids={'reload_order_ids': 'order_id', 'reload_customer_ids': 'customer_id'}) }}
+        where {{ reload_where(ids={'reload_order_ids': 'order_id', 'reload_customer_ids': 'customer_id'}) }}
         union
         select order_id from {{ ref('stg_payment_events') }}
-        where {{ reload_where('order_id', ids={'reload_payment_ids': 'payment_id', 'reload_order_ids': 'order_id'}) }}
+        where {{ reload_where(ids={'reload_payment_ids': 'payment_id', 'reload_order_ids': 'order_id'}) }}
     {%- else -%}
         {#- each input against its own last load time; inputs loaded at different times are not missed -#}
         select order_id from {{ ref('orders') }}

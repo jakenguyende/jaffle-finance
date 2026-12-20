@@ -137,8 +137,8 @@ ignoring only `_loaded_at`. All 9 pass. Running batch 1 twice gives the same tab
 - Debezium snapshot rows usually share one `lsn` in Postgres. That is fine here because the key is `(id, lsn)`, but a
   record with two snapshot rows would collide.
 - Someone running `--full-refresh` on staging or core while raw misses old files. Raw itself cannot be full-refreshed.
-- `on_schema_change` set to `sync_all_columns`: a narrow column reload would drop columns. The project uses
-  `append_new_columns` everywhere.
+- `on_schema_change` set to `sync_all_columns`: a column taken out of a model would be dropped from the stored table
+  with its history. The project uses `append_new_columns` everywhere.
 - A `dbt build` with no `--event-time-start` on an empty warehouse makes microbatch walk every day from `begin`
   (2018-04-09) to today. Always pass the dates on a first build.
 
@@ -182,13 +182,13 @@ Other points that match Finance but are worth knowing:
 | Core | primary keys (contract + tests); accepted statuses and methods (warn); `relationships` (warn); customer versions never overlap (`dbt_utils.mutually_exclusive_ranges`), one open version per customer; real records: payments 1187, 1206, 1305, 1482, 1925 stay `success`, order 253 stays deleted |
 | Marts | unique keys; daily revenue matches Finance (`tests/finance/daily_revenue_matches_finance.sql`, checked once data has landed past Finance's last day); the daily table adds up to the revenue payments |
 | Monitoring | every layer count and the revenue sum agree (error); no empty hour where traffic is usual (warn, known issues excluded) |
-| Unit tests | bad rows get their reason (`'12.50'` is rejected, not rounded; an id too big; no method) and a time with an offset is converted to UTC; a replay is kept once and a delete gets its customer; the newest event wins and a delete flags the order; Finance's order rule, a deleted payment not counted; a customer deleted from one export and back in the next; a column reload returns only the key and the listed columns |
+| Unit tests | bad rows get their reason (`'12.50'` is rejected, not rounded; an id too big; no method) and a time with an offset is converted to UTC; a replay is kept once and a delete gets its customer; the newest event wins and a delete flags the order; Finance's order rule, a deleted payment not counted; a customer deleted from one export and back in the next |
 | Proof | every model of the incremental build equals the full build (`--target proof`) |
 
 `try_cast('12.50' as bigint)` returns 13 in DuckDB, silently. Whole-number columns therefore use `safe_bigint`, which
 accepts only digits, and the unit test checks it.
 
-## Fixing data: reloads by date, record and column
+## Fixing data: reloads by date and record
 
 Every fix is: change the logic, then reload what it touched from raw. The reload vars can be combined freely:
 
@@ -196,11 +196,9 @@ Every fix is: change the logic, then reload what it touched from raw. The reload
 |---|---|
 | `reload_start`, `reload_end` | landing dates (`_process_date`) to reprocess |
 | `reload_order_ids`, `reload_payment_ids`, `reload_customer_ids` | records to reprocess (a list or one id); each model applies the ids of its own keys and skips its input when none apply |
-| `reload_columns` | on stored rows, recompute and update only these columns |
 
 Dates and ids combine with AND. Any reload replaces the normal "new rows only" filter. Facts rebuild the orders whose
-events landed on the reload dates or match the reload ids. `reload_end` without `reload_start`, and `reload_columns`
-on a model that is not built yet, stop with an error.
+events landed on the reload dates or match the reload ids. `reload_end` without `reload_start` stops with an error.
 
 What a reload does not do:
 
@@ -215,16 +213,19 @@ What a reload does not do:
 dbt build -s stg_payment_events+ --vars '{reload_start: "2018-04-13", reload_end: "2018-04-13"}'
 # two payments
 dbt build -s stg_payment_events+ --vars '{reload_payment_ids: [1187, 2186]}'
-# a new or changed column on one model, in date chunks; only that column is read and written
-dbt run -s orders --vars '{reload_columns: [status], reload_start: "2018-04-01", reload_end: "2018-04-30"}'
+# a new or changed column on one model: reload its dates, in chunks on a large table
+dbt run -s orders --vars '{reload_start: "2018-04-01", reload_end: "2018-04-30"}'
 # raw itself: re-read one landing day from the files (customer history ignores exports older than its last one)
 dbt run -s tag:raw --event-time-start 2018-04-13 --event-time-end 2018-04-14
 ```
 
-How it works: `reload_where()` builds the input filter and `reload_select()` the column list (key, merge-guard column
-and the listed columns). The merge updates only `merge_update_columns: "{{ var('reload_columns', []) }}"`, set once for
-the project; an empty list means all columns. A column reload targets one model at a time, because column names
-differ between layers. Contracts are skipped during a column reload, because the model is narrower on purpose.
+How it works: `reload_where()` builds the input filter of each incremental model: new rows on a normal run, else the
+reload dates and ids.
+
+There is no column-only reload. On BigQuery a `MERGE` that updates rows is billed for the whole partitions it
+touches, all columns, however few columns it sets, so updating one column saves little over reloading the same dates.
+The cost of a changed column is cut by touching fewer partitions (the date filter), by keeping rules that change in
+views or small aggregates instead of large stored tables, and by a dry run before a large backfill.
 
 A bad landing day (values that pass the reject rules but are wrong, such as doubled amounts) is handled by pausing
 the run, not by a list in the code, so it works at any hour without a code change:

@@ -10,7 +10,7 @@ with new_events as (
     select * exclude (reject_reason)
     from {{ ref('base_order_events') }}
     where reject_reason is null
-      and {{ reload_where(['order_id', 'lsn'], ids={'reload_order_ids': 'order_id'}) }}
+      and {{ reload_where(ids={'reload_order_ids': 'order_id'}) }}
     qualify row_number() over (partition by order_id, lsn order by ingested_at, kafka_offset) = 1
 ),
 
@@ -70,4 +70,4 @@ final as (
     left join order_facts as f using (order_id)
 )
 
-select {{ reload_select(['order_id', 'lsn'], keep=['ingested_at']) }} from final
+select * from final

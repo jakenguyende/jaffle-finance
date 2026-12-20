@@ -32,7 +32,7 @@ final as (
         md5(coalesce(email_encrypted, '') || '|' || coalesce(cast(is_test as varchar), '')) as row_hash
     from typed
     where customer_id is not null
-      and {{ reload_where(['customer_id', '_process_date'], ids={'reload_customer_ids': 'customer_id'}) }}
+      and {{ reload_where(ids={'reload_customer_ids': 'customer_id'}) }}
 )
 
-select {{ reload_select(['customer_id', '_process_date']) }} from final
+select * from final

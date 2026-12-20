@@ -1,7 +1,7 @@
 -- depends_on: {{ ref('orders') }}, {{ ref('payments') }}, {{ ref('customers_history') }}, {{ ref('stg_order_events') }}, {{ ref('stg_payment_events') }}
 {{ config(
     materialized='incremental',
-    contract={'enforced': var('reload_columns', []) | length == 0},
+    contract={'enforced': true},
     incremental_strategy='merge',
     unique_key='payment_id'
 ) }}
@@ -52,4 +52,4 @@ final as (
     left join orders as o using (order_id)
 )
 
-select {{ reload_select('payment_id') }} from final
+select * from final

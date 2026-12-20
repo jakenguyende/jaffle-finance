@@ -87,24 +87,6 @@ unit_tests:
         - {order_id: 4, order_status: completed, is_known_customer: true, is_test_current: true, payment_attempts: 0, failed_attempts: 0, paid_amount_usd: 0.00, is_in_revenue: false}
         - {order_id: 5, order_status: completed, is_known_customer: false, is_test_current: false, payment_attempts: 0, failed_attempts: 0, paid_amount_usd: 0.00, is_in_revenue: true}
 
-  # a column reload returns only the key and the listed columns, and only for orders already stored
-  - name: column_reload_returns_key_and_columns
-    model: orders
-    overrides:
-      macros: {is_incremental: true}
-      vars: {reload_columns: [status]}
-    given:
-      - input: ref('stg_order_events')
-        rows:
-          - {event_id: B, order_id: 1, lsn: 20, is_delete: false, status: completed}
-          - {event_id: C, order_id: 2, lsn: 30, is_delete: false, status: placed}
-      - input: this
-        rows:
-          - {order_id: 1, status: shipped, lsn: 20}
-    expect:
-      rows:
-        - {order_id: 1, lsn: 20, status: completed}
-
   # a customer missing from one export is deleted from the export date and keeps its test flag; when it comes back it gets a new version
   - name: customer_deleted_then_back
     model: customers_history
