@@ -39,8 +39,6 @@ seeds:
     +schema: seeds
     finance_daily_revenue:
       +column_types: {order_date: date, payment_method: varchar, order_count: integer, amount: "decimal(18,2)"}
-    held_batches:
-      +column_types: {table_name: varchar, process_date: date, reason: varchar}
     known_data_issues:
       +column_types: {issue_id: varchar, check_name: varchar, table_name: varchar, order_date: date, payment_method: varchar, hour_from: integer, hour_to: integer, description: varchar}
     dev_pii_key:

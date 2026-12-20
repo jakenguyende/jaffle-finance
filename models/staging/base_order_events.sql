@@ -19,8 +19,3 @@ select
         {'when': "op != 'd' and " ~ safe_int('user_id') ~ " is null", 'reason': 'user_id missing or not an integer'}
     ]) }} as reject_reason
 from {{ ref('raw_cdc_orders') }} as r
--- a batch listed in held_batches stays out of every model until it is fixed
-where not exists (
-    select 1 from {{ ref('held_batches') }} as h
-    where h.table_name = 'cdc_orders' and h.process_date = r._process_date
-)

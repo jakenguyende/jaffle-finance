@@ -204,7 +204,7 @@ on a model that is not built yet, stop with an error.
 
 What a reload does not do:
 
-- It never removes rows; it only merges. Rows that should go away (a held batch already loaded, rows a new rule
+- It never removes rows; it only merges. Rows that should go away (a bad file already loaded, rows a new rule
   rejects) need a full refresh of the models after raw: `dbt build -s stg_order_events+ --full-refresh`. Raw keeps
   every file, so this is always possible.
 - `customers_history` does not read the reload vars: it is rebuilt from staging, which keeps every export:
@@ -226,9 +226,16 @@ and the listed columns). The merge updates only `merge_update_columns: "{{ var('
 the project; an empty list means all columns. A column reload targets one model at a time, because column names
 differ between layers. Contracts are skipped during a column reload, because the model is narrower on purpose.
 
-A batch that should not be used goes into the `held_batches` seed (table, date, reason) before it is built: every
-model ignores it until it is removed and the day is reloaded. A batch that is already built also needs the full
-refresh above to take its rows out.
+A bad landing day (values that pass the reject rules but are wrong, such as doubled amounts) is handled by pausing
+the run, not by a list in the code, so it works at any hour without a code change:
+
+1. Turn off the scheduled trigger; nothing new is built.
+2. Get the fixed file from the source team and put it in the same landing day folder.
+3. Re-read that day into raw (`dbt run -s tag:raw --event-time-start ... --event-time-end ...`), then reload the
+   models after raw for that day (`reload_start` / `reload_end`).
+4. If the fixed events carry a later `ingested_at`, or the bad file had rows the fixed one does not, use the full
+   refresh above instead of the reload.
+5. Turn the trigger back on.
 
 ## Personal data
 

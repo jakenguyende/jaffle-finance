@@ -23,10 +23,6 @@ typed as (
         r._loaded_at
     from {{ ref('raw_customer_exports') }} as r
     cross join pii_key as k
-    where not exists (
-        select 1 from {{ ref('held_batches') }} as h
-        where h.table_name = 'customers' and h.process_date = r._process_date
-    )
 ),
 
 final as (

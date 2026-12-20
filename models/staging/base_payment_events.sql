@@ -24,7 +24,3 @@ select
         {'when': "op != 'd' and " ~ safe_bigint('amount') ~ " is null", 'reason': 'amount not a whole number of cents'}
     ]) }} as reject_reason
 from {{ ref('raw_cdc_payments') }} as r
-where not exists (
-    select 1 from {{ ref('held_batches') }} as h
-    where h.table_name = 'cdc_payments' and h.process_date = r._process_date
-)
