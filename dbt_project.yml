@@ -1,0 +1,58 @@
+name: jaffle_finance
+version: "1.0.0"
+config-version: 2
+profile: jaffle_finance
+
+packages-install-path: "{{ env_var('DBT_PACKAGES_DIR', 'dbt_packages') }}"
+
+models:
+  jaffle_finance:
+    # never drop columns on a schema change; a narrow column-mode reload must not drop the others
+    +on_schema_change: append_new_columns
+    # a column reload updates only the listed columns; empty list = all columns
+    +merge_update_columns: "{{ var('reload_columns', []) }}"
+    raw:
+      +schema: raw
+      +tags: [raw]
+      # raw is never rebuilt from scratch; a lost landing file could not be read again
+      +full_refresh: false
+    staging:
+      +schema: staging
+      +group: data_engineering
+    core:
+      +schema: core
+      +group: data_engineering
+    marts:
+      +schema: marts
+      +group: finance
+    restricted:
+      +schema: restricted
+      +group: data_engineering
+    monitoring:
+      +schema: monitoring
+      +materialized: table
+      +group: data_engineering
+      +tags: [monitoring]
+
+seeds:
+  jaffle_finance:
+    +schema: seeds
+    finance_daily_revenue:
+      +column_types: {order_date: date, payment_method: varchar, order_count: integer, amount: "decimal(18,2)"}
+    held_batches:
+      +column_types: {table_name: varchar, process_date: date, reason: varchar}
+    known_data_issues:
+      +column_types: {issue_id: varchar, check_name: varchar, table_name: varchar, order_date: date, payment_method: varchar, hour_from: integer, hour_to: integer, description: varchar}
+    dev_pii_key:
+      +schema: raw
+      # the dev key exists only on the local DuckDB targets; BigQuery reads the KMS-wrapped keyset instead
+      +enabled: "{{ target.type != 'bigquery' }}"
+      +column_types: {key_version: integer, pii_key: varchar}
+
+data_tests:
+  jaffle_finance:
+    +group: data_engineering
+    proof:
+      # the proof tests run only on the proof target, where the full build is attached
+      +enabled: "{{ target.name == 'proof' }}"
+      +tags: [proof]

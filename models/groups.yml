@@ -1,0 +1,6 @@
+groups:
+  # groups follow the owner; base views are private to data engineering, so marts cannot read them
+  - name: data_engineering
+    owner: {name: Data Engineering}
+  - name: finance
+    owner: {name: Finance Analytics}

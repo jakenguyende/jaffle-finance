@@ -1,0 +1,6 @@
+issue_id,check_name,table_name,order_date,payment_method,hour_from,hour_to,description
+DI-001,finance_daily_revenue,,2018-04-13,bank_transfer,,,No payment events 10:00-13:59 UTC on 13 Apr; 66 orders of that window have no payment. Reported to the source team.
+DI-001,finance_daily_revenue,,2018-04-13,coupon,,,No payment events 10:00-13:59 UTC on 13 Apr; 66 orders of that window have no payment. Reported to the source team.
+DI-001,finance_daily_revenue,,2018-04-13,credit_card,,,No payment events 10:00-13:59 UTC on 13 Apr; 66 orders of that window have no payment. Reported to the source team.
+DI-001,finance_daily_revenue,,2018-04-13,gift_card,,,No payment events 10:00-13:59 UTC on 13 Apr; 66 orders of that window have no payment. Reported to the source team.
+DI-001,hourly_volume,cdc_payments,2018-04-13,,10,13,No payment events 10:00-13:59 UTC on 13 Apr.

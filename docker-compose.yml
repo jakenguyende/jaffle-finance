@@ -1,0 +1,7 @@
+services:
+  dbt:
+    build: .
+    image: jaffle-finance:latest
+    # the project folder is mounted, so outputs/ and the warehouse land on the host
+    volumes:
+      - ./:/app

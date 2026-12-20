@@ -1,0 +1,25 @@
+jaffle_finance:
+  target: dev
+  outputs:
+    # The incremental warehouse: built batch after batch.
+    dev:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_DIR', 'warehouse') }}/dev.duckdb"
+      threads: 4
+      settings: {TimeZone: UTC}
+    # a separate warehouse built from all files in one run, used only to prove incremental = full
+    full:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_DIR', 'warehouse') }}/full.duckdb"
+      threads: 4
+      settings: {TimeZone: UTC}
+    # The incremental warehouse with the full one attached read-only, for the proof tests.
+    proof:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_DIR', 'warehouse') }}/dev.duckdb"
+      threads: 4
+      settings: {TimeZone: UTC}
+      attach:
+        - path: "{{ env_var('WAREHOUSE_DIR', 'warehouse') }}/full.duckdb"
+          alias: full_build
+          read_only: true
