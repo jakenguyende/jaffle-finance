@@ -1,0 +1,18 @@
+models:
+  - name: mon_batch_audit
+    description: Per table and landing day, rows that arrived, replays, rejects and rows that reached staging.
+  - name: mon_hourly_volume
+    description: Events per hour against the usual count for that hour of day. is_gap flags an empty hour that normally has traffic.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "not is_gap or is_known_issue"
+          config: {severity: warn}
+  - name: mon_layer_reconciliation
+    description: Counts and sums that must agree between layers.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "difference = 0"
+  - name: mon_finance_reconciliation
+    description: Every Finance cell next to ours. status = match, known issue, or mismatch.
