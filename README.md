@@ -277,7 +277,7 @@ the run, not by a list in the code, so it works at any hour without a code chang
   `merge_update_condition` in dbt-bigquery, so the merge source must union the stored rows and keep the highest lsn.
   Landing files in GCS as external tables with hive partitioning. PII with KMS as above, and policy tags on raw.
 - Reload ids from a table (semi-join) for large lists, instead of an `in (...)` list.
-- Unit tests for the merge guards with `is_incremental: true` and a `this` fixture; today the proof run and the record tests cover them.
+- More known-record checks like `tests/core/late_pending_does_not_overwrite_success.sql`, run on a dev warehouse built from scratch before each production deploy. A unit test cannot cover the merge guards: it checks the rows the model selects, not the merge.
 - An `on-run-end` hook that writes `results` (status, rows, time per model) to a run log table, with an alert on
   failed or slow models.
 - Export health in monitoring (row count, change count and delay of each customer export).
