@@ -1,0 +1,7 @@
+table_name,record_id,expected_status,expected_deleted,note
+payments,1187,success,false,Older pending (batch 2) lands after the success (batch 1)
+payments,1206,success,false,Older pending (batch 2) lands after the success (batch 1)
+payments,1305,success,false,Older pending (batch 2) lands after the success (batch 1)
+payments,1482,success,false,Older pending (batch 2) lands after the success (batch 1)
+payments,1925,success,false,Older pending (batch 2) lands after the success (batch 1)
+orders,253,,true,Older update to completed (batch 2) lands after the delete (batch 1)

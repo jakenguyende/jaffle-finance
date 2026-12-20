@@ -39,6 +39,10 @@ seeds:
       +column_types: {order_date: date, payment_method: varchar, order_count: integer, amount: "decimal(18,2)"}
     known_data_issues:
       +column_types: {issue_id: varchar, check_name: varchar, table_name: varchar, order_date: date, payment_method: varchar, hour_from: integer, hour_to: integer, description: varchar}
+    # records of the test data whose right end state is known; off on the production target, where those ids mean nothing
+    known_record_states:
+      +enabled: "{{ target.name != 'prod' }}"
+      +column_types: {table_name: varchar, record_id: integer, expected_status: varchar, expected_deleted: boolean, note: varchar}
     dev_pii_key:
       +schema: raw
       # the dev key exists only on the local DuckDB targets; BigQuery reads the KMS-wrapped keyset instead

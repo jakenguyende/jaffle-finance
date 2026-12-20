@@ -1,32 +1,32 @@
-[0m15:36:55  Running with dbt=1.12.8
-[0m15:36:56  Registered adapter: duckdb=1.12.0
-[0m15:36:56  Unable to do partial parsing because config vars, config profile, or config target have changed
-[0m15:36:56  Unable to do partial parsing because profile has changed
-[0m15:36:58  Found 20 models, 57 data tests, 3 seeds, 4 sources, 1 exposure, 663 macros, 2 groups, 6 unit tests
-[0m15:36:58  
-[0m15:36:58  Concurrency: 4 threads (target='proof')
-[0m15:36:58  
-[0m15:36:58  1 of 9 START test customers_history_matches_full_build ......................... [RUN]
-[0m15:36:58  3 of 9 START test fct_orders_matches_full_build ................................ [RUN]
-[0m15:36:58  4 of 9 START test fct_payments_matches_full_build .............................. [RUN]
-[0m15:36:58  2 of 9 START test fct_daily_revenue_matches_full_build ......................... [RUN]
-[0m15:36:59  2 of 9 PASS fct_daily_revenue_matches_full_build ............................... [[32mPASS[0m in 0.19s]
-[0m15:36:59  3 of 9 PASS fct_orders_matches_full_build ...................................... [[32mPASS[0m in 0.21s]
-[0m15:36:59  1 of 9 PASS customers_history_matches_full_build ............................... [[32mPASS[0m in 0.21s]
-[0m15:36:59  4 of 9 PASS fct_payments_matches_full_build .................................... [[32mPASS[0m in 0.21s]
-[0m15:36:59  5 of 9 START test orders_matches_full_build .................................... [RUN]
-[0m15:36:59  7 of 9 START test stg_customer_exports_matches_full_build ...................... [RUN]
-[0m15:36:59  6 of 9 START test payments_matches_full_build .................................. [RUN]
-[0m15:36:59  8 of 9 START test stg_order_events_matches_full_build .......................... [RUN]
-[0m15:36:59  5 of 9 PASS orders_matches_full_build .......................................... [[32mPASS[0m in 0.11s]
-[0m15:36:59  7 of 9 PASS stg_customer_exports_matches_full_build ............................ [[32mPASS[0m in 0.12s]
-[0m15:36:59  9 of 9 START test stg_payment_events_matches_full_build ........................ [RUN]
-[0m15:36:59  8 of 9 PASS stg_order_events_matches_full_build ................................ [[32mPASS[0m in 0.15s]
-[0m15:36:59  6 of 9 PASS payments_matches_full_build ........................................ [[32mPASS[0m in 0.16s]
-[0m15:36:59  9 of 9 PASS stg_payment_events_matches_full_build .............................. [[32mPASS[0m in 0.07s]
-[0m15:36:59  
-[0m15:36:59  Finished running 9 data tests in 0 hours 0 minutes and 0.63 seconds (0.63s).
-[0m15:36:59  
-[0m15:36:59  [32mCompleted successfully[0m
-[0m15:36:59  
-[0m15:36:59  Done. PASS=9 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=9
+[0m19:34:43  Running with dbt=1.12.8
+[0m19:34:43  Registered adapter: duckdb=1.12.0
+[0m19:34:43  Unable to do partial parsing because config vars, config profile, or config target have changed
+[0m19:34:43  Unable to do partial parsing because profile has changed
+[0m19:34:45  Found 20 models, 57 data tests, 4 seeds, 3 sources, 1 exposure, 662 macros, 2 groups, 5 unit tests
+[0m19:34:45  
+[0m19:34:45  Concurrency: 4 threads (target='proof')
+[0m19:34:45  
+[0m19:34:45  1 of 9 START test customers_history_matches_full_build ......................... [RUN]
+[0m19:34:45  2 of 9 START test fct_daily_revenue_matches_full_build ......................... [RUN]
+[0m19:34:45  3 of 9 START test fct_orders_matches_full_build ................................ [RUN]
+[0m19:34:45  4 of 9 START test fct_payments_matches_full_build .............................. [RUN]
+[0m19:34:45  2 of 9 PASS fct_daily_revenue_matches_full_build ............................... [[32mPASS[0m in 0.18s]
+[0m19:34:45  1 of 9 PASS customers_history_matches_full_build ............................... [[32mPASS[0m in 0.19s]
+[0m19:34:45  3 of 9 PASS fct_orders_matches_full_build ...................................... [[32mPASS[0m in 0.19s]
+[0m19:34:45  5 of 9 START test orders_matches_full_build .................................... [RUN]
+[0m19:34:45  4 of 9 PASS fct_payments_matches_full_build .................................... [[32mPASS[0m in 0.19s]
+[0m19:34:45  6 of 9 START test payments_matches_full_build .................................. [RUN]
+[0m19:34:45  7 of 9 START test stg_customer_exports_matches_full_build ...................... [RUN]
+[0m19:34:45  8 of 9 START test stg_order_events_matches_full_build .......................... [RUN]
+[0m19:34:46  6 of 9 PASS payments_matches_full_build ........................................ [[32mPASS[0m in 0.14s]
+[0m19:34:46  5 of 9 PASS orders_matches_full_build .......................................... [[32mPASS[0m in 0.17s]
+[0m19:34:46  9 of 9 START test stg_payment_events_matches_full_build ........................ [RUN]
+[0m19:34:46  7 of 9 PASS stg_customer_exports_matches_full_build ............................ [[32mPASS[0m in 0.23s]
+[0m19:34:46  8 of 9 PASS stg_order_events_matches_full_build ................................ [[32mPASS[0m in 0.25s]
+[0m19:34:46  9 of 9 PASS stg_payment_events_matches_full_build .............................. [[32mPASS[0m in 0.18s]
+[0m19:34:46  
+[0m19:34:46  Finished running 9 data tests in 0 hours 0 minutes and 0.72 seconds (0.72s).
+[0m19:34:46  
+[0m19:34:46  [32mCompleted successfully[0m
+[0m19:34:46  
+[0m19:34:46  Done. PASS=9 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=9
