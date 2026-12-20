@@ -1,0 +1,4 @@
+models:
+  - name: customers_with_email
+    description: Customers with the email in clear. Private to the data engineering group; on BigQuery only roles with KMS decrypt permission can run it.
+    config: {access: private}
