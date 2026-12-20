@@ -2,9 +2,9 @@
 
 {# true when any reload var was passed; a reload replaces the normal "new rows only" filter #}
 {% macro reload_active() -%}
-    {%- set ns = namespace(active=var('reload_start', none) is not none or var('reload_columns', []) | length > 0) -%}
-    {%- if reload_ids_given() -%}{%- set ns.active = true -%}{%- endif -%}
-    {{ return(ns.active) }}
+    {{ return(var('reload_start', none) is not none
+              or var('reload_columns', []) | length > 0
+              or reload_ids_given()) }}
 {%- endmacro %}
 
 {% macro reload_id_values(var_name) -%}
