@@ -210,9 +210,10 @@ A bad file already loaded (values that pass the rules but are wrong, such as dou
 
 ## 9. Personal data
 
-- Names and phone numbers are dropped in staging: no model needs them.
-- The email is encrypted once, in staging, and stays encrypted in every layer. The encryption is deterministic (the
-  same email always gives the same value), so joins and change tracking still work.
+- The email is encrypted once, in staging, and stays encrypted in every layer. It is the one example in this project:
+  the same `pii_encrypt` macro works on any column. Names and phone numbers are dropped because no model needs them.
+- The encryption is deterministic (the same value always gives the same result), so joins and change tracking still
+  work on the encrypted column.
 - `customers_with_email` decrypts it, for the few who need it. It is private to the data engineering group, so no
   Finance model can read it.
 - **Locally** the key is a fake value from a seed and the "encryption" is base64: a stand-in that shows the flow.
@@ -289,6 +290,8 @@ A SQL tool can open `warehouse/dev.duckdb` directly; open it read-only, or the n
 
 - BigQuery as the production target: raw with `insert_overwrite` on day partitions, landing files in GCS as external
   tables, and the merge guards written into the merge source (dbt-bigquery has no `merge_update_condition`).
+- Personal data set in configuration: mark each personal column once in the yml (`meta: {pii: true}`), let staging
+  encrypt every marked column it keeps, and add a test that fails when a marked column leaves raw in clear.
 - More known records in the seed, checked on the test data before each deploy.
 - A run log table from `on-run-end` results, with an alert on failed or slow models.
 - Source freshness on the landing folder, and export health in monitoring.
