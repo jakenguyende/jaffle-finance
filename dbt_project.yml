@@ -14,13 +14,6 @@ models:
     raw:
       +schema: raw
       +tags: [raw]
-      # every raw model loads one landing day per batch; a rerun of a day replaces that day, so it never duplicates
-      +materialized: incremental
-      +incremental_strategy: microbatch
-      +event_time: _process_date
-      +batch_size: day
-      +begin: "2018-04-09"
-      +lookback: 1
       # raw is never rebuilt from scratch; a lost landing file could not be read again
       +full_refresh: false
     staging:
