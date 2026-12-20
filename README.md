@@ -1,286 +1,296 @@
 # Jaffle Shop finance models
 
-A dbt project (DuckDB) that turns raw CDC events of `orders` and `payments`, plus the daily `customers` export,
-into trusted models Finance can read: current-state orders and payments, customer history, and daily revenue
-that matches Finance's own numbers.
+A dbt project (DuckDB, in Docker) that turns the CDC events of `orders` and `payments`, plus the daily `customers`
+export, into models Finance can trust: the current state of every order and payment, the history of every customer,
+and daily revenue that matches Finance's own numbers.
 
-## How to run
+To run it: `docker compose run --rm dbt` ([How to run](#10-how-to-run)).
 
-Everything runs in Docker. The only requirement is Docker (with Compose).
+## Contents
 
-```bash
-docker compose build
-docker compose run --rm dbt
-```
+1. [The goal: numbers Finance can trust](#1-the-goal-numbers-finance-can-trust)
+2. [What a reliable data flow needs](#2-what-a-reliable-data-flow-needs)
+3. [What the data told us](#3-what-the-data-told-us)
+4. [The design](#4-the-design)
+5. [Every data problem has a rule](#5-every-data-problem-has-a-rule)
+6. [Detect, contain, fix, then prevent](#6-detect-contain-fix-then-prevent)
+7. [Tests](#7-tests)
+8. [Fixing data: reload by date or record](#8-fixing-data-reload-by-date-or-record)
+9. [Personal data](#9-personal-data)
+10. [How to run](#10-how-to-run)
+11. [Assumptions, limits and next steps](#11-assumptions-limits-and-next-steps)
 
-The second command runs `scripts/run_all.sh`, which starts from an empty warehouse and:
+## 1. The goal: numbers Finance can trust
 
-1. lands batch 1 as `landing/<table>/process_date=2018-04-13/` and builds on it (models + tests), then runs the unit tests;
-2. builds batch 1 again and checks that nothing changed;
-3. lands batch 2 as `process_date=2018-04-22` and builds again;
-4. builds a second warehouse from all files in one run (the "full refresh on all the data");
-5. runs the proof tests: every model of the incremental warehouse equals the full build.
+"Trusted" means Finance can use the numbers without checking them by hand. Getting the models right is one part of
+that. The other parts are how the flow behaves when the data is wrong, and how fast we know about it. So the design
+starts from what a reliable flow needs, then from what this data actually does, and only then picks the models.
 
-It takes about a minute. The results are written to `outputs/` (committed):
+## 2. What a reliable data flow needs
 
-| Folder | What |
-|---|---|
-| `outputs/after_batch_1/` | `build.log` and the core, mart and monitoring tables as CSV after batch 1 |
-| `outputs/rerun_batch_1/` | The same after running batch 1 again, plus `compare.log` (every table: same) |
-| `outputs/after_batch_2/` | `build.log` and the tables after batch 2 |
-| `outputs/full_build/` | `build.log` of the full build |
-| `outputs/proof.log` | The proof tests |
+| Criterion | What it means here | How this project meets it |
+|---|---|---|
+| **Accuracy** | The CDC rules are right: order, duplicates, deletes, late events | One row per database change `(id, lsn)`; the highest `lsn` wins; deletes kept as a flag; merge guards so a late, older event never wins ([4.2](#42-the-rules-that-make-it-correct)) |
+| **Reproducibility** | Running a batch twice changes nothing, and the daily runs give the same result as one build over all files | No model reads the clock except the load time in raw; the proof tests compare the daily build with a full build ([7](#7-tests)) |
+| **Replayability** | Any model can be rebuilt from what arrived | Raw keeps every row with its landing day and is never full-refreshed; every fix is "change the logic, reload from raw" ([8](#8-fixing-data-reload-by-date-or-record)) |
+| **Handling data problems** | A known kind of problem never breaks the flow and never silently changes a number | Schema change, bad values, duplicates, late and out-of-order events, deletes, missing data, a short export, a bad file: each has a rule ([5](#5-every-data-problem-has-a-rule)) |
+| **Quality in every layer** | Rules are checked where the data is made, not only at the end | Tests on staging, core and marts; unit tests for the tricky logic |
+| **Reconciliation** | Totals carry from layer to layer, and match Finance | `mon_layer_reconciliation` (error if a count or sum differs); `mon_finance_reconciliation` and a test against Finance's numbers |
+| **Observability** | We see a missing hour or a short export before Finance does | `mon_hourly_volume`, `mon_batch_audit`, rejected rows kept with their reason; tests on them are the alerts |
+| **Security** | Personal data is readable only by the few who need it | Names and phones dropped; email encrypted once in staging, decrypted only in a restricted view ([9](#9-personal-data)) |
 
-Single commands, inside the container:
+## 3. What the data told us
 
-```bash
-docker compose run --rm dbt bash          # a shell with dbt ready, in /app
-scripts/land_batch.sh batch_1 2018-04-13  # put one batch in the landing folder
-dbt seed
-dbt build --event-time-start 2018-04-13 --event-time-end 2018-04-14 --exclude test_type:unit
-dbt test --select test_type:unit           # unit tests need the tables, so they run after the first build
-dbt test --target proof --select tag:proof
-```
+Each design choice comes from something in the files:
 
-Without Docker: `pip install -r requirements.txt`, `dbt deps`, then `DBT_PROFILES_DIR=. scripts/run_all.sh`.
-On Linux the container runs as root, so the files it writes in the project folder belong to root.
+| Found in the data | Example | So the design must |
+|---|---|---|
+| The same change arrives twice | 364 replays: same `event_id` and `lsn`, later `ingested_at` | keep one row per change, the first copy |
+| Changes arrive late and out of order | payment 1187: its older `pending` lands in batch 2, after its `success` from batch 1 | let the highest `lsn` win, whatever the arrival order |
+| A delete carries only the id | order 493's delete (`data/batch_1/cdc_orders.csv:436`): customer and created date empty | keep the delete as a flag and fill it from the order's other events |
+| Customers come as a full daily export, not as events | a deleted customer is simply missing from the next export; customer 100's email change of 10 Apr only shows in the 22 Apr export | compare exports to find changes and deletes; date a change by its `updated_at` |
+| A column appears later | `gateway` is only in the batch 2 payment files | read a column that may not exist yet as null |
+| Text that looks like a number is not always one | `try_cast('12.50' as bigint)` gives 13 in DuckDB, without an error | type with strict rules and reject, never round |
+| A whole hour of payments is missing | 13 Apr, 10:00 to 13:59 UTC: no payment events, while orders keep coming | watch volume per hour and explain every gap to Finance |
+| Odd but valid records | payment 2186 is -$39; users 900, 901 and 902 are in no export | follow Finance's rule (it counts both) and warn |
 
-## How the project is structured, and why
+## 4. The design
+
+### 4.1 Layers
 
 ```
 landing files ──> raw ──> staging ──> core ──> marts ──> Finance
- (date folders)   (bronze)  (silver)   (gold)    (gold)
-                                                   └──> monitoring
+ (day folders)                                   └──> monitoring
 ```
 
-| Layer | Models | Rule |
+| Layer | Models | Its one job |
 |---|---|---|
-| Landing | `landing/<table>/process_date=YYYY-MM-DD/*.csv` | Files as they arrive, one folder per table and day. Read as text, never changed. |
-| Raw | `raw_cdc_orders`, `raw_cdc_payments`, `raw_customer_exports` | Every row exactly as it landed, plus `_process_date`, `_source_file`, `_loaded_at`. Loaded one day at a time; a rerun of a day replaces that day. Never full-refreshed. The replay source for every fix. |
-| Staging | `base_*_events` (views), `stg_order_events`, `stg_payment_events`, `stg_customer_exports` | All cleaning rules, once: types, timestamps in UTC, reject rules, one row per database change, personal data encrypted. |
-| Core | `orders`, `payments`, `customers_history`, `customers` | Current state of each order and payment; every version of each customer. |
-| Marts | `fct_orders`, `fct_payments`, `fct_daily_revenue` | Facts for dashboards and the Finance table. Finance's rule lives in one flag. |
-| Monitoring | `mon_batch_audit`, `mon_hourly_volume`, `mon_layer_reconciliation`, `mon_finance_reconciliation` | Numbers the data team watches; tests on them are the alerts. |
-| Restricted | `customers_with_email` | The only place an email is shown in clear. Private to the data engineering group. |
+| Landing | `landing/<table>/process_date=YYYY-MM-DD/*.csv` | The files as they arrived, one folder per table and day |
+| Raw | `raw_cdc_orders`, `raw_cdc_payments`, `raw_customer_exports` | Every row as it landed, plus `_process_date`, `_source_file`, `_loaded_at`. Loaded one day at a time; a rerun of a day replaces that day. Never full-refreshed: the replay source for every fix |
+| Staging | `base_*_events` (views), `stg_order_events`, `stg_payment_events`, `stg_customer_exports` | All cleaning rules, once: types, UTC times, reject reasons, one row per database change, email encrypted |
+| Core | `orders`, `payments`, `customers_history`, `customers` | The current state of each order and payment; every version of each customer |
+| Marts | `fct_orders`, `fct_payments`, `fct_daily_revenue` | Facts for Finance; Finance's revenue rule lives in one flag, `is_revenue_payment` |
+| Monitoring | `mon_batch_audit`, `mon_hourly_volume`, `mon_layer_reconciliation`, `mon_finance_reconciliation` | The numbers the data team watches |
+| Restricted | `customers_with_email` | The only place the email is shown in clear |
 
-Why this shape:
+Three principles hold it together:
 
-- **Raw keeps everything.** Landing files can expire; raw cannot. Every later fix is "change the logic, reload the
-  affected days from raw", so raw is append by day and protected with `full_refresh: false`.
-- **Each rule lives in one place.** Typing and reject rules are in the base views (`cdc_reject_reason` macro), the
-  winning-event rule in core, Finance's rule in `is_revenue_payment`. Nothing is copied.
-- **Three clocks, three jobs.** `lsn` decides which event wins. `source_ts` / `updated_at` are business time (customer
-  history "valid from"). `_loaded_at` is set once in raw and drives every incremental filter. No other model reads
-  the clock, so a rebuild gives the same result.
+- **Raw keeps everything.** Landing files can expire; raw cannot. Every later fix replays from raw.
+- **Each rule lives in one place.** Typing and reject rules in the base views, the winning-event rule in core,
+  Finance's rule in one flag. Nothing is copied.
+- **Three clocks, three jobs.** `lsn` decides which change wins. `updated_at` / `source_ts` is business time (when a
+  customer version starts). `_loaded_at` is our load time and drives every incremental run. No other model reads the
+  clock, so a rebuild gives the same result.
 
-### Models
+### 4.2 The rules that make it correct
 
-| Model | Grain (key) | Materialization |
-|---|---|---|
-| `raw_*` | one row per row received | incremental, `microbatch` by `_process_date` (dbt-duckdb runs it as delete+insert per day) |
-| `base_order_events`, `base_payment_events` | one row per raw row, typed, with `reject_reason` | view, private to the data engineering group |
-| `stg_order_events`, `stg_payment_events` | one row per database change (`id`, `lsn`) | incremental merge; a replay that lands later never replaces the first copy |
-| `stg_customer_exports` | one row per customer per export | incremental merge |
-| `orders`, `payments` | one row per record (`order_id`, `payment_id`), deleted records kept and flagged | incremental merge with an lsn guard, enforced contract |
-| `customers_history` | one row per customer version | incremental merge; old versions only get `valid_to` |
-| `customers` | current customer version | view |
-| `fct_orders`, `fct_payments` | one row per order / payment | incremental merge, rebuilt per changed order |
-| `fct_daily_revenue` | order date × payment method | table with an enforced contract |
+**Orders and payments: from events to current state.**
 
-## Incremental approach, and what could break it
+1. **One row per database change.** Staging dedupes on `(id, lsn)`, not on `event_id`: the database sets `lsn`, while
+   who sets `event_id` is not stated. A test checks that each `(id, lsn)` has exactly one `event_id`.
+2. **The first copy of a change is kept.** When a replay of the same change arrives in a later run, the merge only
+   updates if the new copy's `ingested_at` is the same or earlier (`<=`). So a replay never replaces the original,
+   a reload of the same file can still rewrite it, and the result does not depend on the order files arrive in.
+3. **The highest `lsn` wins.** Core keeps the newest change per order or payment. Across runs the merge only updates
+   when the new `lsn` is the same or higher (`>=`), so payment 1187's late `pending` cannot overwrite its `success`.
+   Without this guard, payments 1187, 1206, 1305, 1482 and 1925 would end up `pending`, and deleted order 253 would
+   come back as `completed`.
+4. **A delete is a flag, not a missing row.** `is_deleted = true`, with the customer and created date filled from the
+   record's other events, so a deleted order still sits on its day and with its customer. If the delete lands before
+   those events, it is filled when they arrive.
 
-**Orders and payments.** CDC events can arrive twice (364 replays in this data), late, and out of order
-(payment 1187: its older `pending` lands in batch 2, after its `success`).
+**Customers: from daily exports to versions.** Each export is compared with each customer's current stored version.
 
-1. Staging keeps one row per database change, `(id, lsn)`, first arrival kept. We dedupe on `(id, lsn)` and not on
-   `event_id`, because the database sets `lsn`, while who sets `event_id` is not stated. A test checks that each
-   `(id, lsn)` has exactly one `event_id`.
-2. Core keeps the event with the highest `lsn` per record. Inside one run, `qualify` picks the newest event per id.
-   Across runs, the merge only updates when `source.lsn >= target.lsn`
-   (`merge_update_condition`), so an older event never replaces a newer one. `>=` (not `>`) lets a reload rewrite
-   the same event with new logic. Without the guard, payments 1187, 1206, 1305, 1482 and 1925 would end up `pending`, and
-   deleted order 253 would come back as `completed`.
-3. A delete is kept as `is_deleted = true` (soft delete), for orders and payments. The delete event carries only the
-   id, so the other columns (customer and created date; order, method and amount for a payment) are filled from the
-   record's other events. If the delete lands first, it is filled when those events arrive.
+- A changed email or test flag starts a new version at the source `updated_at`, not at the export date, because the
+  export runs late: customer 100's new email starts on 10 Apr 17:00, although it arrived with the 22 Apr export.
+- A customer missing from an export is deleted from that export's date and keeps its last test flag; if it comes
+  back, it gets a new version.
+- Only exports newer than the last stored one are read, so reading an old export again cannot rewrite history.
 
-**Customer history.** Each export is compared with the stored open version of each customer. A change starts a new
-version at the source `updated_at`, not at the export date, because the export runs late: customer 100 changed email on
-10 Apr, but the change only appears in the batch 2 export. A customer missing from an export is a delete from that
-export's date, and keeps its last test flag; if it comes back, it gets a new version from the export date. Only
-exports newer than the last stored one are read, so reading an old landing day again cannot rewrite history. A test
-stops customer history and the facts if an export has more than 5% fewer rows than the previous one, so a cut file
-cannot delete many customers.
-
-**Facts.** A fact row depends on more than its own record: order 1995 turned `completed` on 16 Apr, so its two
+**Facts: rebuilt per changed order.** A fact row depends on more than its own record: when an order changes, its
 payments must show the new order status although they did not change. Each run rebuilds every order whose order,
-payments or customer changed (`changed_orders` macro), then merges. The facts keep one load time per input
-(`_order_loaded_at`, `_payment_loaded_at`, `_customer_loaded_at`), so inputs loaded at different times are not missed.
+payments or customer changed, then merges.
 
-**Proof.** `scripts/run_all.sh` builds batch 1 then batch 2 into `dev.duckdb`, and all files at once into
-`full.duckdb`. The proof tests (`tests/proof/`) compare every staging, core and mart model both ways with `except all`,
-ignoring only `_loaded_at`. All 9 pass. Running batch 1 twice gives the same tables (`outputs/rerun_batch_1/compare.log`).
+**Finance's rule, in one flag.** An order counts in revenue when it is not deleted, not returned, and its customer is
+not a test customer today; a payment counts when it is a success on such an order (`is_revenue_payment`).
+`fct_orders` also keeps `is_test_at_order`, the flag valid when the order was placed, in case Finance changes the rule.
 
-**What could break it**
+## 5. Every data problem has a rule
 
-- A source that stops assigning `lsn` in commit order (another database, a connector change). The assumption is one
-  PostgreSQL database with one log for both tables.
-- A connector that sends a resend with a new `event_id` and a new `lsn` would create a second change. The `(id, lsn)`
-  test does not catch that case; only the volume monitor would.
-- A payment moved to another order: the old order's payment summary in `fct_orders` is not rebuilt.
-- A wrong `lsn` or `ingested_at` cannot be corrected by a reload, because the merge guards compare on them. That
-  needs a full refresh of the model.
-- A new encryption key: the encrypted email changes for everyone, so every customer would get a new version. A key
-  change needs a full refresh of `stg_customer_exports` and `customers_history`.
-- A malformed CSV row stops the load of that landing day. This is on purpose: the file is fixed or re-sent, not
-  partly loaded.
-- Debezium snapshot rows usually share one `lsn` in Postgres. That is fine here because the key is `(id, lsn)`, but a
-  record with two snapshot rows would collide.
-- Someone running `--full-refresh` on staging or core while raw misses old files. Raw itself cannot be full-refreshed.
-- `on_schema_change` set to `sync_all_columns`: a column taken out of a model would be dropped from the stored table
-  with its history. The project uses `append_new_columns` everywhere.
-- A `dbt build` with no `--event-time-start` on an empty warehouse makes microbatch walk every day from `begin`
-  (2018-04-09) to today. Always pass the dates on a first build.
+| Problem | Rule | Where |
+|---|---|---|
+| A new column in the files | Raw reads files by column name and adds new columns to its table; staging reads a column that is not there yet as null, so the same code runs before and after it arrives | `landing_select`, `column_or_null`, `on_schema_change: append_new_columns` |
+| A value of the wrong type | Strict typing; the row gets a reject reason and stays out of staging; rejected rows are kept with the reason and the landing day | `safe_int`, `safe_bigint`, `cdc_reject_reason`; `rejected_*_rows` tests (warn above 0, error above 100) |
+| Duplicate events | One row per `(id, lsn)`, first copy kept | `stg_*_events` |
+| Late and out-of-order events | The highest `lsn` wins, guarded in the merge | `orders`, `payments` |
+| Deletes | Kept as a flag, filled from the record's other events | `stg_*_events`, `orders`, `payments` |
+| Missing data | Events per hour against the usual count for that hour | `mon_hourly_volume` (warn; a known issue is excused) |
+| A short customer export | An export more than 5% shorter than the previous one stops customer history and the facts, so a cut file cannot delete many customers | `customer_export_not_short` (error) |
+| A bad file already loaded | Pause the run, get the fixed file, reload that day ([8](#8-fixing-data-reload-by-date-or-record)) | the scheduler; reload vars |
+| Our numbers differ from Finance's | The build fails, unless the cell is listed as a known issue and our numbers are lower (the only way missing payments can show) | `daily_revenue_matches_finance`, `known_data_issues` seed |
 
-## Every difference from Finance, and the most likely cause
+## 6. Detect, contain, fix, then prevent
 
-`fct_daily_revenue` matches Finance on 27 of 31 cells (10 to 16 Apr). The 4 other cells are all 13 Apr:
+Catching a problem once is not enough: each incident should leave a rule behind, so the same kind of problem is
+caught on its own next time. Applied to the real incident in this data:
 
-| Date | Method | Finance orders | Our orders | Finance $ | Our $ | Difference |
-|---|---|---|---|---|---|---|
-| 2018-04-13 | bank_transfer | 52 | 42 | 1,592.00 | 1,461.00 | -131.00 |
-| 2018-04-13 | coupon | 57 | 48 | 944.00 | 805.00 | -139.00 |
-| 2018-04-13 | credit_card | 279 | 240 | 9,086.00 | 7,862.00 | -1,224.00 |
-| 2018-04-13 | gift_card | 40 | 30 | 1,324.00 | 1,059.00 | -265.00 |
-
-**Cause:** no payment events at all on 13 Apr from 10:00 to 13:59 UTC, in either batch, while order events continue
-as normal. 67 orders created in that window have no payment events (66 of them are not deleted). Finance reads the
-app database, which has those payments; our CDC feed lost them. This is a gap in the source feed, not in the models,
-and we do not invent the missing payments.
-
-**How it is handled:** `mon_hourly_volume` flags the four empty hours, the Finance test fails on any other
-difference, and the gap is listed in the `known_data_issues` seed (DI-001: the four cells, and the payment table for
-10 to 13 h on 13 Apr). A listed cell is excused only while our numbers stay below Finance's, the only way missing
-payments can show. So the build stays green while the gap stays visible in `mon_finance_reconciliation` (`status = 'known issue DI-001'`). After the source team replays
-those payments, the normal incremental run picks them up and the four cells match. The seed rows are then removed.
-
-Other points that match Finance but are worth knowing:
-
-- Payment 2186 is **-$39** (apple_pay, success). Finance counts it, so we keep it; a test warns on amounts ≤ 0 (3 zero
-  amounts and this one).
-- Orders of users 900, 901 and 902 have no customer in any export. Finance counts them, so an unknown customer is
-  treated as not a test customer (left join), and a `relationships` test warns.
-- Finance uses the **current** test flag of the customer. `fct_orders` also has `is_test_at_order` (the flag valid at
-  order time, from `customers_history`), in case Finance changes the rule.
-
-## Tests
-
-| Where | What |
+| Step | The 13 Apr payment gap |
 |---|---|
-| Staging | `(id, lsn)` unique; `op` in r/c/u/d; one `event_id` per change; statuses only move forward in `lsn` order (warn); amounts ≥ 1 cent (warn); customer export not more than 5% shorter than the previous one (error, stops customer history and the facts) |
-| Rejected rows | `rejected_order_rows`, `rejected_payment_rows`: rows staging skips (unknown op; id, lsn, user id or order id missing, not a whole number or too big; a timestamp that does not cast; no status; a payment without method or with an amount that is not whole cents). `store_failures` keeps the rows of the last 7 days in a table with the reason and the landing date; warn above 0, error above 100. Raw keeps every row for good |
-| Core | primary keys (contract + tests); accepted statuses and methods (warn); `relationships` (warn); customer versions never overlap (`dbt_utils.mutually_exclusive_ranges`), one open version per customer; real records: payments 1187, 1206, 1305, 1482, 1925 stay `success`, order 253 stays deleted |
-| Marts | unique keys; daily revenue matches Finance (`tests/finance/daily_revenue_matches_finance.sql`, checked once data has landed past Finance's last day); the daily table adds up to the revenue payments |
-| Monitoring | every layer count and the revenue sum agree (error); no empty hour where traffic is usual (warn, known issues excluded) |
-| Unit tests | bad rows get their reason (`'12.50'` is rejected, not rounded; an id too big; no method) and a time with an offset is converted to UTC; a replay is kept once and a delete gets its customer; the newest event wins and a delete flags the order; Finance's order rule, a deleted payment not counted; a customer deleted from one export and back in the next |
-| Proof | every model of the incremental build equals the full build (`--target proof`) |
+| **Problem** | On 13 Apr no payment events arrived from 10:00 to 13:59 UTC, while order events kept coming. 67 orders of that window have no payment. |
+| **Detect** | `mon_hourly_volume` flags the four empty hours. The Finance test fails on the four cells of 13 Apr. |
+| **Contain** | The on-call engineer pauses the scheduled run, so no new numbers reach Finance until the cause is known. |
+| **Fix** | The gap is in the source feed: Finance reads the app database, which has those payments; our CDC feed lost them. We do not invent payments. The source team re-sends them; they arrive as late events, and the normal run picks them up. |
+| **Prevent** | The volume check stays for every future hour. While the gap is open, it is listed in `known_data_issues` (DI-001), so the build is green but the gap stays visible in `mon_finance_reconciliation`. When the payments arrive, the seed rows are removed. |
 
-`try_cast('12.50' as bigint)` returns 13 in DuckDB, silently. Whole-number columns therefore use `safe_bigint`, which
-accepts only digits, and the unit test checks it.
+The result today: `fct_daily_revenue` matches Finance on 27 of 31 cells (10 to 16 Apr). The 4 others are 13 Apr:
 
-## Fixing data: reloads by date and record
+| Method | Finance orders | Our orders | Finance $ | Our $ | Difference |
+|---|---|---|---|---|---|
+| bank_transfer | 52 | 42 | 1,592.00 | 1,461.00 | -131.00 |
+| coupon | 57 | 48 | 944.00 | 805.00 | -139.00 |
+| credit_card | 279 | 240 | 9,086.00 | 7,862.00 | -1,224.00 |
+| gift_card | 40 | 30 | 1,324.00 | 1,059.00 | -265.00 |
 
-Every fix is: change the logic, then reload what it touched from raw. The reload vars can be combined freely:
+## 7. Tests
 
-| Var | Meaning |
+Tests check whole sets of rows, not only single values:
+
+| Kind | Example | Catches |
+|---|---|---|
+| Values | `accepted_values` on status, `not_null` on keys | a new status from the source |
+| Grain | `unique` on `order_id`; one `event_id` per `(id, lsn)`; customer versions never overlap | a merge that added a second row |
+| Layer totals | clean, distinct changes in raw = staging; staging ids = core; core = facts (`mon_layer_reconciliation`) | rows lost or doubled between layers |
+| Money totals | the daily table adds up to the revenue payments | a join that drops or doubles a payment |
+| Completeness | payment events per hour; export not more than 5% shorter | the 13 Apr gap; a cut export |
+| External truth | our daily revenue against `finance_daily_revenue.csv` | any rule that differs from Finance's |
+| Logic (unit tests) | `'12.50'` is rejected, not rounded; a replay is kept once; the newest event wins; Finance's rule; a customer deleted and back | a logic change that breaks a rule |
+| Known records | `seeds/known_record_states.csv`: payment 1187 stays `success`, order 253 stays deleted | a broken merge guard, on a build from scratch |
+| Proof | every staging, core and mart model of the daily build equals one build over all files | stale rows from late events; anything incremental gets wrong |
+
+Data tests run right after the model they check; an error skips everything downstream, so a broken table does not
+reach Finance. Unit tests run before their model, on made-up rows.
+
+The files in `data/` are the fixed test data: before each deploy, build them from scratch (`scripts/run_all.sh`) and
+every test must pass. The known-record seed and its test are off on the production target (`prod`), where those ids
+mean nothing.
+
+## 8. Fixing data: reload by date or record
+
+Every fix is: change the logic, then reload what it touched from raw.
+
+| Var | Reloads |
 |---|---|
-| `reload_start`, `reload_end` | landing dates (`_process_date`) to reprocess |
-| `reload_order_ids`, `reload_payment_ids`, `reload_customer_ids` | records to reprocess (a list or one id); each model applies the ids of its own keys and skips its input when none apply |
-
-Dates and ids combine with AND. Any reload replaces the normal "new rows only" filter. Facts rebuild the orders whose
-events landed on the reload dates or match the reload ids. `reload_end` without `reload_start` stops with an error.
-
-What a reload does not do:
-
-- It never removes rows; it only merges. Rows that should go away (a bad file already loaded, rows a new rule
-  rejects) need a full refresh of the models after raw: `dbt build -s stg_order_events+ --full-refresh`. Raw keeps
-  every file, so this is always possible.
-- `customers_history` does not read the reload vars: it is rebuilt from staging, which keeps every export:
-  `dbt run -s customers_history --full-refresh`, then `dbt build -s fct_orders+ --vars '{reload_customer_ids: [...]}'`.
+| `reload_start`, `reload_end` | these landing days (`reload_end` defaults to `reload_start`) |
+| `reload_order_ids`, `reload_payment_ids`, `reload_customer_ids` | these records; each model uses only the ids of its own columns |
 
 ```bash
 # a parsing fix for one landing day, and everything after it
-dbt build -s stg_payment_events+ --vars '{reload_start: "2018-04-13", reload_end: "2018-04-13"}'
+dbt build -s stg_payment_events+ --vars '{reload_start: "2018-04-13"}'
 # two payments
 dbt build -s stg_payment_events+ --vars '{reload_payment_ids: [1187, 2186]}'
-# a new or changed column on one model: reload its dates, in chunks on a large table
+# a changed column on one model: reload its dates, in chunks on a large table
 dbt run -s orders --vars '{reload_start: "2018-04-01", reload_end: "2018-04-30"}'
-# raw itself: re-read one landing day from the files (customer history ignores exports older than its last one)
-dbt run -s tag:raw --event-time-start 2018-04-13 --event-time-end 2018-04-14
 ```
 
-How it works: `reload_where()` builds the input filter of each incremental model: new rows on a normal run, else the
-reload dates and ids.
+- A reload only merges, it never removes rows. Rows that should go away (a bad file already loaded, rows a new rule
+  rejects) need a full refresh of the models after raw: `dbt build -s stg_order_events+ --full-refresh`. Raw keeps
+  every file, so this is always possible.
+- There is no column-only reload: on BigQuery a `MERGE` is billed for every column of the partitions it touches,
+  however few columns it sets. A changed column is made cheap by touching fewer partitions (the date filter), by
+  keeping rules that change in views or small tables, and by a dry run before a large backfill.
 
-There is no column-only reload. On BigQuery a `MERGE` that updates rows is billed for the whole partitions it
-touches, all columns, however few columns it sets, so updating one column saves little over reloading the same dates.
-The cost of a changed column is cut by touching fewer partitions (the date filter), by keeping rules that change in
-views or small aggregates instead of large stored tables, and by a dry run before a large backfill.
+A bad file already loaded (values that pass the rules but are wrong, such as doubled amounts):
 
-A bad landing day (values that pass the reject rules but are wrong, such as doubled amounts) is handled by pausing
-the run, not by a list in the code, so it works at any hour without a code change:
+1. Turn off the scheduled run.
+2. Put the fixed file in the same landing day folder.
+3. Re-read that day into raw (`dbt run -s tag:raw --event-time-start 2018-04-13 --event-time-end 2018-04-14`), then
+   reload the models after raw for that day.
+4. If the fixed file has fewer rows than the bad one, use the full refresh above instead of the reload.
+5. Turn the scheduled run back on.
 
-1. Turn off the scheduled trigger; nothing new is built.
-2. Get the fixed file from the source team and put it in the same landing day folder.
-3. Re-read that day into raw (`dbt run -s tag:raw --event-time-start ... --event-time-end ...`), then reload the
-   models after raw for that day (`reload_start` / `reload_end`).
-4. If the fixed events carry a later `ingested_at`, or the bad file had rows the fixed one does not, use the full
-   refresh above instead of the reload.
-5. Turn the trigger back on.
-
-## Personal data
+## 9. Personal data
 
 - Names and phone numbers are dropped in staging: no model needs them.
-- The email is encrypted in staging, once, and stays encrypted in every layer. The encryption is deterministic (the
-  same email always gives the same value), so joins and change tracking still work: customer 100's email change shows
-  as a new version. `email_domain` stays in clear; it shows test accounts (`test.invalid`).
-- `customers_with_email` (restricted schema) decrypts it, for the few roles that need it. It is private to the data
-  engineering group, so no mart can read it. On BigQuery the schema gets `grants` for those roles; DuckDB has no grants.
-- **Locally** the key is a fake value from the `dev_pii_key` seed, and the "encryption" is only a stand-in that shows
-  the flow (`pii_encrypt` / `pii_decrypt` macros): it is base64, readable without the key. The seed exists only on the
-  DuckDB targets; the macros switch on the adapter.
-- **In production (BigQuery)** the same macros call `deterministic_encrypt` / `deterministic_decrypt_string` with a
-  KMS-wrapped keyset read from `source('secure', 'pii_keyset')`. The SQL then holds only the wrapped keyset, which is
-  useless without KMS permission, so who can decrypt is set by KMS, not by dbt. The key is never put in an
-  environment variable: dbt would write it into the compiled SQL, the logs and the query history.
-- Raw keeps the export as it landed, names and phones included, so in production the raw schema is restricted: few
-  people, masking for humans, audit logs.
-- Erasure: one key per customer would allow crypto-shredding (delete the key, every copy becomes unreadable).
+- The email is encrypted once, in staging, and stays encrypted in every layer. The encryption is deterministic (the
+  same email always gives the same value), so joins and change tracking still work.
+- `customers_with_email` decrypts it, for the few who need it. It is private to the data engineering group, so no
+  Finance model can read it.
+- **Locally** the key is a fake value from a seed and the "encryption" is base64: a stand-in that shows the flow.
+- **In production (BigQuery)** the same macros call `deterministic_encrypt` with a key held by Cloud KMS, so who can
+  decrypt is decided by KMS permissions, not by dbt. Raw keeps the export as it landed, so the raw schema is limited
+  to a few people.
 
-## Assumptions
+## 10. How to run
 
-1. All timestamps are UTC (the profile sets the DuckDB time zone to UTC; a value with an offset is converted).
-2. `lsn` is unique per change and grows with commit order. Orders and payments come from one PostgreSQL database
-   with one log.
-3. A replay is an exact copy: same `event_id`, `lsn` and values; only `ingested_at` and often `kafka_offset` differ
-   (305 replays have a new offset, 59 land in both batches).
+Everything runs in Docker. Run from the project folder:
+
+```bash
+docker compose run --rm dbt
+```
+
+This runs `scripts/run_all.sh`, which starts from an empty warehouse and:
+
+1. lands batch 1 as `process_date=2018-04-13` and builds it (models and tests), then runs the unit tests;
+2. builds batch 1 again and checks that nothing changed;
+3. lands batch 2 as `process_date=2018-04-22` and builds again;
+4. builds a second warehouse from all files in one run;
+5. runs the proof tests: the daily build equals the full build.
+
+It takes about a minute. The results are in `outputs/`:
+
+| Folder | What |
+|---|---|
+| `outputs/after_batch_1/`, `outputs/after_batch_2/` | `build.log` and the core, mart and monitoring tables as CSV |
+| `outputs/rerun_batch_1/` | the same after running batch 1 again, and `compare.log` (every table: same) |
+| `outputs/full_build/` | `build.log` of the build over all files |
+| `outputs/proof.log` | the proof tests |
+
+One command at a time, in a shell inside the container:
+
+```bash
+docker compose run --rm dbt bash
+```
+
+```bash
+dbt build -s stg_order_events+ --vars '{reload_order_ids: [253]}'
+```
+
+Our daily revenue next to Finance's:
+
+```bash
+docker compose run --rm dbt dbt show --limit 50 --inline "select f.order_date, f.payment_method, f.order_count as finance_orders, o.order_count as our_orders, f.amount as finance_amount, o.amount as our_amount from {{ ref('finance_daily_revenue') }} as f left join {{ ref('fct_daily_revenue') }} as o on o.order_date = f.order_date and o.payment_method = f.payment_method order by 1, 2"
+```
+
+A SQL tool can open `warehouse/dev.duckdb` directly; open it read-only, or the next dbt run cannot write to it.
+
+## 11. Assumptions, limits and next steps
+
+**Assumptions**
+
+1. All timestamps are UTC; a value with an offset is converted.
+2. `lsn` is unique per change and grows with commit order: orders and payments come from one PostgreSQL database.
+3. A replay is an exact copy: same `event_id`, `lsn` and values; only `ingested_at` and often `kafka_offset` differ.
 4. A deleted order or payment is never re-created with the same id.
-5. Finance uses the current `is_test` of the customer, and counts orders of unknown customers.
+5. Finance uses the customer's current test flag and counts orders of unknown customers.
 6. Revenue uses the order's created date in UTC, so a later change to an order can change a past day.
-7. Amounts stay in cents until the marts, where they become dollars as `decimal(18,2)`.
-8. The 13 Apr gap is a source outage. We report it and do not invent payments.
-9. Each batch is one landing day: batch 1 = 2018-04-13 (last landing day in it), batch 2 = 2018-04-22.
+7. Each batch is one landing day: batch 1 = 2018-04-13, batch 2 = 2018-04-22.
 
-## What I would add next
+**What could break it**
 
-- **BigQuery as the production target.** Raw: `insert_overwrite` on `_process_date` partitions. The lsn guard has no
-  `merge_update_condition` in dbt-bigquery, so the merge source must union the stored rows and keep the highest lsn.
-  Landing files in GCS as external tables with hive partitioning. PII with KMS as above, and policy tags on raw.
-- Reload ids from a table (semi-join) for large lists, instead of an `in (...)` list.
-- More known records in `seeds/known_record_states.csv` (checked by `tests/core/late_pending_does_not_overwrite_success.sql`). The files in `data/` are the fixed test data: before each deploy, build them from scratch with `scripts/run_all.sh` and check that every test passes. The seed and this test are off on the production target, which must be named `prod`. A unit test cannot cover the merge guards: it checks the rows the model selects, not the merge.
-- An `on-run-end` hook that writes `results` (status, rows, time per model) to a run log table, with an alert on
-  failed or slow models.
-- Export health in monitoring (row count, change count and delay of each customer export).
-- Slim CI: `dbt build -s state:modified+ --defer`, and a check that a logic change on an incremental model comes
-  with a reload plan.
-- Source freshness on the landing folder, and a completeness test (landing dates vs raw dates).
+- A source that stops assigning `lsn` in commit order (another database, a connector change).
+- A wrong `lsn` or `ingested_at` cannot be fixed by a reload, because the merge guards compare on them; that needs a
+  full refresh of the model.
+- A new encryption key changes every encrypted email, so every customer would get a new version; a key change needs
+  a full refresh of customer staging and history.
+- A first build without `--event-time-start` makes raw walk every day from 2018-04-09 to today. Always pass the dates
+  on a first build.
+
+**Next steps**
+
+- BigQuery as the production target: raw with `insert_overwrite` on day partitions, landing files in GCS as external
+  tables, and the merge guards written into the merge source (dbt-bigquery has no `merge_update_condition`).
+- More known records in the seed, checked on the test data before each deploy.
+- A run log table from `on-run-end` results, with an alert on failed or slow models.
+- Source freshness on the landing folder, and export health in monitoring.
+- Slim CI: `dbt build -s state:modified+ --defer`, and a check that a logic change on an incremental model comes with
+  a reload plan.
