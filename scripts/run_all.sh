@@ -8,6 +8,19 @@ LANDING_DIR="${LANDING_DIR:-landing}"
 WAREHOUSE_DIR="${WAREHOUSE_DIR:-warehouse}"
 OUT="${OUTPUT_DIR:-outputs}"
 export LANDING_DIR WAREHOUSE_DIR
+ROOT="$(pwd -P)"
+PROJECT_PARTS="data models macros tests seeds scripts analyses .git"
+
+# the run deletes these folders, so each must be a folder of its own inside the project, never project files
+for dir in "$LANDING_DIR" "$WAREHOUSE_DIR" "$OUT"; do
+    path="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$dir")"
+    inside="${path#"$ROOT"/}"
+    top="${inside%%/*}"
+    if [ "$inside" = "$path" ] || [ -f "$path" ] || [[ " $PROJECT_PARTS " == *" $top "* ]]; then
+        echo "Refusing to delete '$dir': it must be a folder inside $ROOT and not one of: $PROJECT_PARTS" >&2
+        exit 1
+    fi
+done
 
 step() { echo; echo "=== $*"; }
 build() {
