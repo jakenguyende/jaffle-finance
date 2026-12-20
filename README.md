@@ -221,6 +221,44 @@ A bad file already loaded (values that pass the rules but are wrong, such as dou
   decrypt is decided by KMS permissions, not by dbt. Raw keeps the export as it landed, so the raw schema is limited
   to a few people.
 
+**Future work: personal data by configuration.** Today the model calls `pii_encrypt` on the email itself. The next
+step is to say in each model's yml which of its columns are personal, and let one macro at the end of the model
+encrypt them, so no model calls `pii_encrypt` by hand:
+
+```yaml
+# models/staging/staging.yml
+- name: stg_customer_exports
+  columns:
+    - name: email
+      config: {meta: {pii: true}}
+    - name: phone
+      config: {meta: {pii: true}}
+```
+
+```sql
+-- models/staging/stg_customer_exports.sql: the model selects plain columns, the macro does the rest
+with final as (
+    select customer_id, lower(trim(email)) as email, phone, is_test, ...
+    from {{ ref('raw_customer_exports') }}
+)
+select {{ apply_pii(this_model_columns) }} from final
+
+-- macros/pii.sql (pseudo code)
+{% macro apply_pii(columns) %}
+    {% for column in columns %}                   {# the model's output columns, read from its yml #}
+        {% if column.meta.pii %}
+            {{ pii_encrypt(column.name) }} as {{ column.name }}
+        {% else %}
+            {{ column.name }}
+        {% endif %}
+        {{ "," if not loop.last }}
+    {% endfor %}
+{% endmacro %}
+```
+
+A test then checks that every column marked `pii` holds encrypted values, so a new personal column cannot slip
+through in clear.
+
 ## 10. How to run
 
 Everything runs in Docker. Run from the project folder:
@@ -290,8 +328,8 @@ A SQL tool can open `warehouse/dev.duckdb` directly; open it read-only, or the n
 
 - BigQuery as the production target: raw with `insert_overwrite` on day partitions, landing files in GCS as external
   tables, and the merge guards written into the merge source (dbt-bigquery has no `merge_update_condition`).
-- Personal data set in configuration: mark each personal column once in the yml (`meta: {pii: true}`), let staging
-  encrypt every marked column it keeps, and add a test that fails when a marked column leaves raw in clear.
+- Personal data by configuration: each model marks its personal columns in the yml, and one macro encrypts them
+  ([9](#9-personal-data)).
 - More known records in the seed, checked on the test data before each deploy.
 - A run log table from `on-run-end` results, with an alert on failed or slow models.
 - Source freshness on the landing folder, and export health in monitoring.
