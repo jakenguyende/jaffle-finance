@@ -14,9 +14,10 @@ sources:
       - name: cdc_payments
       - name: customers
 
-  # Production only: the KMS-wrapped keyset for personal data, created outside dbt (Terraform).
-  - name: secure
-    schema: secure
-    tables:
-      - name: pii_keyset
-        description: key_version, kms_key_uri, wrapped_keyset. Readable by the dbt service account only.
+  # production only, not run here; uncomment on BigQuery, where pii_key_relation() reads it
+  # The KMS-wrapped keyset for personal data, created outside dbt (Terraform).
+  # - name: secure
+  #   schema: secure
+  #   tables:
+  #     - name: pii_keyset
+  #       description: key_version, kms_key_uri, wrapped_keyset. Readable by the dbt service account only.
