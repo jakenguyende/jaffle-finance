@@ -117,6 +117,7 @@ stored_open as (
     from open_versions
     where customer_id in (select customer_id from new_versions)
     {% else %}
+    -- first build: nothing stored yet, so an empty set with the same columns keeps the union below valid
     select
         cast(null as varchar) as customer_version_key, cast(null as integer) as customer_id, cast(null as boolean) as is_deleted,
         cast(null as varchar) as row_hash, cast(null as varchar) as email_encrypted, cast(null as varchar) as email_domain,
