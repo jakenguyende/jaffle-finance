@@ -1,0 +1,7 @@
+models:
+  - name: raw_cdc_orders
+    description: Every order CDC event exactly as it landed, duplicates included. Rerun of a day replaces that day.
+  - name: raw_cdc_payments
+    description: Every payment CDC event exactly as it landed. gateway appears in later files.
+  - name: raw_customer_exports
+    description: Every daily customer export, each kept whole. Personal data in clear; restricted schema.

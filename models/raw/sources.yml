@@ -1,0 +1,22 @@
+sources:
+  - name: landing
+    description: Files as they land, one folder per table and day (landing/<table>/process_date=YYYY-MM-DD/).
+    config:
+      # dbt filters the source by this date in each microbatch; DuckDB then opens only that day's folder
+      event_time: process_date
+    meta:
+      # every column read as text, columns matched by name, file path kept
+      external_location: >-
+        read_csv('{{ env_var('LANDING_DIR', 'landing') }}/{name}/*/*.csv',
+                 all_varchar=true, union_by_name=true, filename=true, hive_partitioning=true)
+    tables:
+      - name: cdc_orders
+      - name: cdc_payments
+      - name: customers
+
+  # Production only: the KMS-wrapped keyset for personal data, created outside dbt (Terraform).
+  - name: secure
+    schema: secure
+    tables:
+      - name: pii_keyset
+        description: key_version, kms_key_uri, wrapped_keyset. Readable by the dbt service account only.
