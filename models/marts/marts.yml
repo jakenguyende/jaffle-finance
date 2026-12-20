@@ -1,0 +1,71 @@
+models:
+  - name: fct_orders
+    description: One row per order with its payment summary and Finance's revenue flag. Deleted orders kept, flagged.
+    columns:
+      - {name: order_id, data_type: integer, constraints: [{type: not_null}, {type: primary_key}], data_tests: [unique]}
+      - {name: customer_id, data_type: integer}
+      - {name: order_created_at, data_type: timestamp}
+      - {name: order_date, data_type: date}
+      - {name: order_hour, data_type: bigint}
+      - {name: order_status, data_type: varchar}
+      - {name: is_deleted, data_type: boolean}
+      - {name: is_known_customer, data_type: boolean}
+      - {name: is_test_current, data_type: boolean}
+      - {name: is_test_at_order, data_type: boolean}
+      - {name: payment_attempts, data_type: bigint}
+      - {name: failed_attempts, data_type: bigint}
+      - {name: successful_payments, data_type: bigint}
+      - {name: paid_amount_usd, data_type: "decimal(18,2)"}
+      - {name: has_payment, data_type: boolean}
+      - {name: is_in_revenue, data_type: boolean, data_tests: [not_null]}
+      - {name: _order_loaded_at, data_type: timestamp}
+      - {name: _payment_loaded_at, data_type: timestamp}
+      - {name: _customer_loaded_at, data_type: timestamp}
+      - {name: _loaded_at, data_type: timestamp}
+
+  - name: fct_payments
+    description: One row per payment with order and customer columns copied in. is_revenue_payment is Finance's whole rule.
+    columns:
+      - {name: payment_id, data_type: integer, constraints: [{type: not_null}, {type: primary_key}], data_tests: [unique]}
+      - {name: order_id, data_type: integer}
+      - {name: customer_id, data_type: integer}
+      - {name: attempt_number, data_type: bigint}
+      - {name: payment_method, data_type: varchar}
+      - {name: gateway, data_type: varchar}
+      - {name: payment_status, data_type: varchar}
+      - {name: is_payment_deleted, data_type: boolean}
+      - {name: amount_usd, data_type: "decimal(18,2)"}
+      - {name: payment_created_at, data_type: timestamp}
+      - {name: payment_date, data_type: date}
+      - {name: payment_hour, data_type: bigint}
+      - {name: order_date, data_type: date}
+      - {name: order_status, data_type: varchar}
+      - {name: is_order_deleted, data_type: boolean}
+      - {name: is_test_current, data_type: boolean}
+      - {name: is_test_at_order, data_type: boolean}
+      - {name: is_revenue_payment, data_type: boolean, data_tests: [not_null]}
+      - {name: _order_loaded_at, data_type: timestamp}
+      - {name: _payment_loaded_at, data_type: timestamp}
+      - {name: _customer_loaded_at, data_type: timestamp}
+      - {name: _loaded_at, data_type: timestamp}
+
+  - name: fct_daily_revenue
+    description: Daily revenue by order date and payment method, using Finance's rules. Compared with Finance on every build.
+    config:
+      contract: {enforced: true}
+      access: public
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [order_date, payment_method]}
+    columns:
+      - {name: order_date, data_type: date, constraints: [{type: not_null}]}
+      - {name: payment_method, data_type: varchar, constraints: [{type: not_null}]}
+      - {name: order_count, data_type: integer}
+      - {name: amount, data_type: "decimal(18,2)"}
+
+exposures:
+  - name: finance_revenue_report
+    type: dashboard
+    owner: {name: Finance}
+    description: Finance reads daily revenue from the warehouse.
+    depends_on: [ref('fct_daily_revenue')]
