@@ -1,0 +1,8 @@
+check_name,expected,actual,difference
+"order changes: raw (clean, distinct) = staging",9348,9348,0
+orders: core = fct_orders,3055,3055,0
+orders: staging ids = core orders,3055,3055,0
+"payment changes: raw (clean, distinct) = staging",6927,6927,0
+payments: core = fct_payments,3633,3633,0
+payments: staging ids = core payments,3633,3633,0
+revenue cents: fct_payments = fct_daily_revenue,9512700,9512700,0

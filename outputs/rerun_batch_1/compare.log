@@ -1,0 +1,9 @@
+customers_history.csv: same
+fct_daily_revenue.csv: same
+fct_orders.csv: same
+fct_payments.csv: same
+mon_batch_audit.csv: same
+mon_finance_reconciliation.csv: same
+mon_layer_reconciliation.csv: same
+orders.csv: same
+payments.csv: same
