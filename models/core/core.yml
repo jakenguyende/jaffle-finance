@@ -1,0 +1,84 @@
+models:
+  - name: orders
+    description: Current state of each order, deleted orders included (is_deleted). The event with the highest lsn wins.
+    columns:
+      - {name: order_id, data_type: integer, constraints: [{type: not_null}, {type: primary_key}], data_tests: [unique, not_null]}
+      - name: customer_id
+        data_type: integer
+        data_tests:
+          # users 900-902 have orders but are in no export; Finance counts them, so this only warns
+          - relationships:
+              arguments: {to: ref('customers'), field: customer_id}
+              config: {severity: warn}
+      - name: status
+        data_type: varchar
+        data_tests:
+          - accepted_values:
+              arguments: {values: [placed, shipped, completed, return_pending, returned]}
+              config: {severity: warn, where: "not is_deleted"}
+      - {name: is_deleted, data_type: boolean, data_tests: [not_null]}
+      - {name: deleted_at, data_type: timestamp}
+      - {name: order_created_at, data_type: timestamp}
+      - {name: order_date, data_type: date}
+      - {name: lsn, data_type: bigint, constraints: [{type: not_null}]}
+      - {name: last_event_id, data_type: varchar}
+      - {name: last_changed_at, data_type: timestamp}
+      - {name: _loaded_at, data_type: timestamp}
+
+  - name: payments
+    description: Current state of each payment. The event with the highest lsn wins.
+    columns:
+      - {name: payment_id, data_type: integer, constraints: [{type: not_null}, {type: primary_key}], data_tests: [unique, not_null]}
+      - name: order_id
+        data_type: integer
+        data_tests:
+          # A delete that arrived before any other event of its payment has no order yet.
+          - not_null: {config: {where: "not is_deleted"}}
+          - relationships:
+              arguments: {to: ref('orders'), field: order_id}
+              config: {severity: warn}
+      - name: payment_method
+        data_type: varchar
+        data_tests:
+          - accepted_values:
+              arguments: {values: [credit_card, bank_transfer, coupon, gift_card, apple_pay]}
+              config: {severity: warn}
+      - {name: amount_cents, data_type: bigint}
+      - {name: gateway, data_type: varchar}
+      - name: status
+        data_type: varchar
+        data_tests:
+          - accepted_values:
+              arguments: {values: [pending, success, failed]}
+              config: {severity: warn}
+      - {name: is_deleted, data_type: boolean, data_tests: [not_null]}
+      - {name: deleted_at, data_type: timestamp}
+      - {name: payment_created_at, data_type: timestamp}
+      - {name: payment_date, data_type: date}
+      - {name: lsn, data_type: bigint, constraints: [{type: not_null}]}
+      - {name: last_event_id, data_type: varchar}
+      - {name: last_changed_at, data_type: timestamp}
+      - {name: _loaded_at, data_type: timestamp}
+
+  - name: customers_history
+    description: Every version of each customer. A version starts at the source updated_at, not the export date.
+    data_tests:
+      # versions of one customer never overlap, and each customer has one open version
+      - dbt_utils.mutually_exclusive_ranges:
+          arguments:
+            lower_bound_column: valid_from
+            upper_bound_column: "coalesce(valid_to, timestamp '9999-12-31')"
+            partition_by: customer_id
+            gaps: not_allowed
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [customer_id]}
+          config: {where: "is_current"}
+    columns:
+      - {name: customer_version_key, data_tests: [unique, not_null]}
+      - {name: customer_id, data_tests: [not_null]}
+      - {name: valid_from, data_tests: [not_null]}
+
+  - name: customers
+    description: Current version of each customer.
+    columns:
+      - {name: customer_id, data_tests: [unique, not_null]}
