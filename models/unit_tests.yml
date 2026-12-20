@@ -1,0 +1,128 @@
+unit_tests:
+  # rows staging cannot use get a reason: not whole cents, unknown op, id too big, no method; an offset time is converted to UTC
+  - name: reject_reason_for_bad_rows
+    model: base_payment_events
+    given:
+      - input: ref('raw_cdc_payments')
+        rows:
+          - {event_id: P1, op: c, lsn: '10', id: '1', order_id: '1', payment_method: coupon, amount: '800', status: success, ingested_at: '2018-04-10T10:00:00Z', created_at: '2018-04-10T10:00:00Z'}
+          - {event_id: P2, op: c, lsn: '11', id: '2', order_id: '1', payment_method: coupon, amount: '12.50', status: success, ingested_at: '2018-04-10T10:00:00Z', created_at: '2018-04-10T10:00:00Z'}
+          - {event_id: P3, op: x, lsn: '12', id: '3', order_id: '1', payment_method: coupon, amount: '800', status: success, ingested_at: '2018-04-10T10:00:00Z', created_at: '2018-04-10T10:00:00Z'}
+          - {event_id: P4, op: c, lsn: '13', id: '3000000000', order_id: '1', payment_method: coupon, amount: '800', status: success, ingested_at: '2018-04-10T10:00:00Z', created_at: '2018-04-10T10:00:00Z'}
+          - {event_id: P5, op: c, lsn: '14', id: '5', order_id: '1', payment_method: ' ', amount: '800', status: success, ingested_at: '2018-04-10T10:00:00Z', created_at: '2018-04-10T10:00:00Z'}
+          - {event_id: P6, op: c, lsn: '15', id: '6', order_id: '1', payment_method: coupon, amount: '800', status: success, ingested_at: '2018-04-10T23:00:00+07:00', created_at: '2018-04-10T23:00:00+07:00'}
+      - input: ref('held_batches')
+        rows: []
+    expect:
+      rows:
+        - {event_id: P1, amount_cents: 800, payment_created_at: '2018-04-10 10:00:00', reject_reason: null}
+        - {event_id: P2, amount_cents: null, payment_created_at: '2018-04-10 10:00:00', reject_reason: amount not a whole number of cents}
+        - {event_id: P3, amount_cents: 800, payment_created_at: '2018-04-10 10:00:00', reject_reason: unknown op}
+        - {event_id: P4, amount_cents: 800, payment_created_at: '2018-04-10 10:00:00', reject_reason: id missing or not an integer}
+        - {event_id: P5, amount_cents: 800, payment_created_at: '2018-04-10 10:00:00', reject_reason: payment_method missing}
+        - {event_id: P6, amount_cents: 800, payment_created_at: '2018-04-10 16:00:00', reject_reason: null}
+
+  # a replay keeps the first copy; a delete event gets its customer and created date from the order's other events
+  - name: replay_kept_once_and_delete_filled
+    model: stg_order_events
+    overrides:
+      macros: {is_incremental: false}
+    given:
+      - input: ref('base_order_events')
+        rows:
+          - {event_id: O1, op: c, lsn: 10, kafka_offset: 1, order_id: 1, customer_id: 5, status: placed, order_created_at: '2018-04-10 10:00:00', ingested_at: '2018-04-10 10:00:01'}
+          - {event_id: O1, op: c, lsn: 10, kafka_offset: 7, order_id: 1, customer_id: 5, status: placed, order_created_at: '2018-04-10 10:00:00', ingested_at: '2018-04-10 10:12:00'}
+          - {event_id: O2, op: d, lsn: 20, kafka_offset: 8, order_id: 1, customer_id: null, status: null, order_created_at: null, ingested_at: '2018-04-11 09:00:00'}
+    expect:
+      rows:
+        - {event_id: O1, lsn: 10, kafka_offset: 1, is_delete: false, customer_id: 5, order_created_at: '2018-04-10 10:00:00'}
+        - {event_id: O2, lsn: 20, kafka_offset: 8, is_delete: true, customer_id: 5, order_created_at: '2018-04-10 10:00:00'}
+
+  # inside one run the newest lsn wins; a delete clears the status and flags the order
+  - name: newest_event_wins_and_delete_flags
+    model: orders
+    overrides:
+      macros: {is_incremental: false}
+    given:
+      - input: ref('stg_order_events')
+        rows:
+          - {event_id: A, order_id: 1, lsn: 10, is_delete: false, status: placed, customer_id: 5, order_created_at: '2018-04-10 10:00:00'}
+          - {event_id: B, order_id: 1, lsn: 20, is_delete: false, status: completed, customer_id: 5, order_created_at: '2018-04-10 10:00:00'}
+          - {event_id: C, order_id: 2, lsn: 30, is_delete: false, status: placed, customer_id: 5, order_created_at: '2018-04-10 11:00:00'}
+          - {event_id: D, order_id: 2, lsn: 40, is_delete: true, status: null, customer_id: 5, order_created_at: '2018-04-10 11:00:00', ingested_at: '2018-04-12 08:00:00'}
+    expect:
+      rows:
+        - {order_id: 1, status: completed, is_deleted: false, deleted_at: null, lsn: 20, last_event_id: B}
+        - {order_id: 2, status: null, is_deleted: true, deleted_at: '2018-04-12 08:00:00', lsn: 40, last_event_id: D}
+
+  # Finance's order rule: returned, deleted and test customers are out; an unknown customer counts; a deleted payment is not counted
+  - name: revenue_flag_follows_finance_rules
+    model: fct_orders
+    overrides:
+      macros: {is_incremental: false}
+    given:
+      - input: ref('orders')
+        rows:
+          - {order_id: 1, customer_id: 5, status: completed, is_deleted: false, order_created_at: '2018-04-10 10:00:00', order_date: '2018-04-10'}
+          - {order_id: 2, customer_id: 5, status: returned, is_deleted: false, order_created_at: '2018-04-10 10:00:00', order_date: '2018-04-10'}
+          - {order_id: 3, customer_id: 5, status: null, is_deleted: true, order_created_at: '2018-04-10 10:00:00', order_date: '2018-04-10'}
+          - {order_id: 4, customer_id: 6, status: completed, is_deleted: false, order_created_at: '2018-04-10 10:00:00', order_date: '2018-04-10'}
+          - {order_id: 5, customer_id: 999, status: completed, is_deleted: false, order_created_at: '2018-04-10 10:00:00', order_date: '2018-04-10'}
+      - input: ref('payments')
+        rows:
+          - {payment_id: 10, order_id: 1, status: failed, amount_cents: 500, is_deleted: false}
+          - {payment_id: 11, order_id: 1, status: success, amount_cents: 1700, is_deleted: false}
+          - {payment_id: 12, order_id: 1, status: null, amount_cents: 900, is_deleted: true}
+      - input: ref('customers_history')
+        rows:
+          - {customer_id: 5, is_test: false, is_current: true, valid_from: '2018-01-01 00:00:00', valid_to: null}
+          - {customer_id: 6, is_test: true, is_current: true, valid_from: '2018-01-01 00:00:00', valid_to: null}
+      - input: ref('stg_order_events')
+        rows: []
+      - input: ref('stg_payment_events')
+        rows: []
+    expect:
+      rows:
+        - {order_id: 1, order_status: completed, is_known_customer: true, is_test_current: false, payment_attempts: 2, failed_attempts: 1, paid_amount_usd: 17.00, is_in_revenue: true}
+        - {order_id: 2, order_status: returned, is_known_customer: true, is_test_current: false, payment_attempts: 0, failed_attempts: 0, paid_amount_usd: 0.00, is_in_revenue: false}
+        - {order_id: 3, order_status: deleted, is_known_customer: true, is_test_current: false, payment_attempts: 0, failed_attempts: 0, paid_amount_usd: 0.00, is_in_revenue: false}
+        - {order_id: 4, order_status: completed, is_known_customer: true, is_test_current: true, payment_attempts: 0, failed_attempts: 0, paid_amount_usd: 0.00, is_in_revenue: false}
+        - {order_id: 5, order_status: completed, is_known_customer: false, is_test_current: false, payment_attempts: 0, failed_attempts: 0, paid_amount_usd: 0.00, is_in_revenue: true}
+
+  # a column reload returns only the key and the listed columns, and only for orders already stored
+  - name: column_reload_returns_key_and_columns
+    model: orders
+    overrides:
+      macros: {is_incremental: true}
+      vars: {reload_columns: [status]}
+    given:
+      - input: ref('stg_order_events')
+        rows:
+          - {event_id: B, order_id: 1, lsn: 20, is_delete: false, status: completed}
+          - {event_id: C, order_id: 2, lsn: 30, is_delete: false, status: placed}
+      - input: this
+        rows:
+          - {order_id: 1, status: shipped, lsn: 20}
+    expect:
+      rows:
+        - {order_id: 1, lsn: 20, status: completed}
+
+  # a customer missing from one export is deleted from the export date and keeps its test flag; when it comes back it gets a new version
+  - name: customer_deleted_then_back
+    model: customers_history
+    overrides:
+      macros: {is_incremental: false}
+    given:
+      - input: ref('stg_customer_exports')
+        rows:
+          - {customer_id: 5, _process_date: '2018-04-10', row_hash: h5, is_test: true, customer_created_at: '2018-04-01 00:00:00', source_updated_at: '2018-04-09 08:00:00'}
+          - {customer_id: 6, _process_date: '2018-04-10', row_hash: h6, is_test: false, customer_created_at: '2018-04-02 00:00:00', source_updated_at: '2018-04-02 00:00:00'}
+          - {customer_id: 6, _process_date: '2018-04-11', row_hash: h6, is_test: false, customer_created_at: '2018-04-02 00:00:00', source_updated_at: '2018-04-02 00:00:00'}
+          - {customer_id: 5, _process_date: '2018-04-12', row_hash: h5, is_test: true, customer_created_at: '2018-04-01 00:00:00', source_updated_at: '2018-04-09 08:00:00'}
+          - {customer_id: 6, _process_date: '2018-04-12', row_hash: h6, is_test: false, customer_created_at: '2018-04-02 00:00:00', source_updated_at: '2018-04-02 00:00:00'}
+    expect:
+      rows:
+        - {customer_id: 5, is_deleted: false, is_test: true, valid_from: '2018-04-01 00:00:00', valid_to: '2018-04-11 00:00:00', is_current: false}
+        - {customer_id: 5, is_deleted: true, is_test: true, valid_from: '2018-04-11 00:00:00', valid_to: '2018-04-12 00:00:00', is_current: false}
+        - {customer_id: 5, is_deleted: false, is_test: true, valid_from: '2018-04-12 00:00:00', valid_to: null, is_current: true}
+        - {customer_id: 6, is_deleted: false, is_test: false, valid_from: '2018-04-02 00:00:00', valid_to: null, is_current: true}
